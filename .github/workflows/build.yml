@@ -3,14 +3,20 @@ name: Cross-platform CI and staged main releases
 on:
   push:
     branches: ['**']
+    # Documentation-only pushes do not start a build or a draft release.
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   prepare-build-metadata:
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
     name: Compute version and build metadata
     runs-on: ubuntu-24.04
     permissions:
@@ -75,7 +81,7 @@ jobs:
           retention-days: 30
 
   build-windows:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main'
     name: Test and package Windows 10/11 (x86_64)
     needs: [prepare-build-metadata]
     runs-on: windows-2022
@@ -112,7 +118,7 @@ jobs:
           retention-days: 30
 
   build-macos:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main'
     name: Test and package macOS (${{ matrix.arch }})
     needs: [prepare-build-metadata]
     strategy:
@@ -163,7 +169,7 @@ jobs:
 
   attest-main-artifacts:
     name: Attest the Linux, Windows and macOS release packages
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main'
     needs: [build-debian, build-windows, build-macos]
     runs-on: ubuntu-24.04
     permissions:
@@ -205,7 +211,6 @@ jobs:
     name: Stage this main build as a draft release
     if: >-
       always() &&
-      github.event_name == 'push' &&
       github.ref == 'refs/heads/main' &&
       needs.prepare-build-metadata.result == 'success' &&
       needs.build-debian.result == 'success' &&
