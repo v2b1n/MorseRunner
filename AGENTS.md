@@ -23,6 +23,8 @@ This is the official source repository for MorseRunner. Prioritize reviewable ch
 
 ## CI and release security
 
+- Change CI only as much as the task requires.
+- Use built-in GitHub Actions features before you add scripts.
 - Pin all GitHub Actions and reusable workflows used with `uses:` to immutable full-length commit SHAs; annotate the intended upstream version for maintainability.
 - Keep pull-request workflows least-privileged. Never expose release credentials to untrusted PR code or use unsafe `pull_request_target` checkout patterns.
 - Official artifacts must be produced by the public release workflow, accompanied by a complete `SHA256SUMS`, maintainer-signed `SHA256SUMS.asc` and GitHub Artifact Attestations for applicable build artifacts.
