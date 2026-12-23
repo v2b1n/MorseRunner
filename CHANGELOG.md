@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Initial three-column settings layout with persisted placeholders for contest, callsign database, and Send DX call with TU. These selections do not change simulation behavior. ([#15](https://github.com/v2b1n/MorseRunner/issues/15))
+
 ## [1.1.13] - 2026-11-22
 
 ### Added
