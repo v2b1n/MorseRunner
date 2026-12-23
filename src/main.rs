@@ -21,7 +21,9 @@ use std::{
 };
 
 const NUMERIC_VALUE_WIDTH: f32 = 72.0;
-const INITIAL_WINDOW_WIDTH: f32 = 1130.0;
+const SIDEBAR_WIDTH: f32 = 300.0;
+const INITIAL_WINDOW_WIDTH: f32 = 830.0 + 2.0 * SIDEBAR_WIDTH;
+const MIN_WINDOW_WIDTH: f32 = 700.0 + 2.0 * SIDEBAR_WIDTH;
 const INITIAL_WINDOW_HEIGHT: f32 = 1000.0;
 const WINDOW_SCREEN_HEIGHT_PADDING: f32 = 40.0;
 
@@ -37,6 +39,8 @@ const MONITOR_RANGE: RangeInclusive<f32> = 0.0..=1.0;
 const ACTIVITY_RANGE: RangeInclusive<usize> = 1..=8;
 const MINUTES_RANGE: RangeInclusive<u32> = 1..=60;
 const LAST_MODE: usize = 1;
+const CONTEST_OPTIONS: [&str; 3] = ["WPX", "CQ WW", "Other"];
+const CALLSIGN_DATABASE_OPTIONS: [&str; 3] = ["Built-in", "Example 1", "Example 2"];
 
 #[derive(Default)]
 struct NumericInput {
@@ -119,6 +123,9 @@ struct Settings {
     flutter: bool,
     lids: bool,
     qsk: bool,
+    contest: usize,
+    callsign_database: usize,
+    send_dx_call_with_tu: bool,
     noise: f32,
     monitor: f32,
 }
@@ -140,6 +147,9 @@ impl Default for Settings {
             flutter: false,
             lids: false,
             qsk: true,
+            contest: 0,
+            callsign_database: 0,
+            send_dx_call_with_tu: false,
             noise: 0.02,
             monitor: 0.75,
         }
@@ -172,6 +182,10 @@ impl Settings {
             .minutes
             .clamp(*MINUTES_RANGE.start(), *MINUTES_RANGE.end());
         self.mode = self.mode.min(LAST_MODE);
+        self.contest = self.contest.min(CONTEST_OPTIONS.len() - 1);
+        self.callsign_database = self
+            .callsign_database
+            .min(CALLSIGN_DATABASE_OPTIONS.len() - 1);
         self
     }
 }
@@ -839,11 +853,13 @@ impl eframe::App for App {
             configure_native_titlebar(frame);
             self.startup_titlebar_configured = true;
 
-            let height = ctx
-                .input(|input| input.viewport().monitor_size.map(|size| size.y))
-                .map(|monitor_height| {
-                    (monitor_height - WINDOW_SCREEN_HEIGHT_PADDING)
-                        .clamp(320.0, INITIAL_WINDOW_HEIGHT)
+            let monitor_size = ctx.input(|input| input.viewport().monitor_size);
+            let width = monitor_size
+                .map(|size| size.x.clamp(MIN_WINDOW_WIDTH, INITIAL_WINDOW_WIDTH))
+                .unwrap_or(INITIAL_WINDOW_WIDTH);
+            let height = monitor_size
+                .map(|size| {
+                    (size.y - WINDOW_SCREEN_HEIGHT_PADDING).clamp(320.0, INITIAL_WINDOW_HEIGHT)
                 })
                 .unwrap_or(INITIAL_WINDOW_HEIGHT);
             self.startup_density = if height <= 680.0 {
@@ -856,10 +872,7 @@ impl eframe::App for App {
             if self.startup_density.is_compact() {
                 configure_compact_ui(ctx, self.startup_density.is_ultra_compact());
             }
-            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
-                INITIAL_WINDOW_WIDTH,
-                height,
-            )));
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(width, height)));
         }
         let settings_before = self.settings.clone();
         self.update_engine();
@@ -1019,27 +1032,35 @@ impl eframe::App for App {
         } else {
             16
         };
+        let sidebar_frame = egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin {
+            left: 20,
+            right: 20,
+            top: sidebar_top_margin,
+            bottom: sidebar_bottom_margin,
+        });
+        let sidebar_top_space = if self.startup_density.is_ultra_compact() {
+            2.
+        } else if self.startup_density.is_compact() {
+            4.
+        } else {
+            12.
+        };
         egui::SidePanel::left("settings")
-            .exact_width(300.)
+            .exact_width(SIDEBAR_WIDTH)
             .resizable(false)
             .show_separator_line(true)
-            .frame(
-                egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin {
-                    left: 20,
-                    right: 20,
-                    top: sidebar_top_margin,
-                    bottom: sidebar_bottom_margin,
-                }),
-            )
+            .frame(sidebar_frame)
             .show(ctx, |ui| {
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    let session_button_height =
-                        if self.startup_density.is_compact() { 32. } else { 40. };
+                    let session_button_height = if self.startup_density.is_compact() {
+                        32.
+                    } else {
+                        40.
+                    };
                     let session_button = if self.running {
                         egui::Button::new("■  STOP SESSION")
                     } else {
-                        egui::Button::new("▶  START SESSION")
-                            .fill(Color32::from_rgb(24, 108, 83))
+                        egui::Button::new("▶  START SESSION").fill(Color32::from_rgb(24, 108, 83))
                     };
                     if ui
                         .add_sized(
@@ -1067,157 +1088,191 @@ impl eframe::App for App {
                             .max_height(max_scroll_height)
                             .auto_shrink([false, true])
                             .show(ui, |ui| {
-                            let top_space = if self.startup_density.is_ultra_compact() {
-                                2.
-                            } else if self.startup_density.is_compact() {
-                                4.
-                            } else {
-                                12.
-                            };
-                            ui.add_space(top_space);
-                            ui.heading("STATION");
-                            ui.label("MY CALL");
-                            ui.add_enabled(
-                                !self.running,
-                                egui::TextEdit::singleline(&mut self.settings.call)
-                                    .desired_width(220.),
-                            );
-                            numeric_slider_f32(
-                                ui,
-                                &mut self.settings.wpm,
-                                &mut self.numeric_inputs.wpm,
-                                "wpm",
-                                "WPM",
-                                WPM_RANGE,
-                                0,
-                            );
-                            numeric_slider_f32(
-                                ui,
-                                &mut self.settings.pitch,
-                                &mut self.numeric_inputs.pitch,
-                                "pitch",
-                                "Pitch Hz",
-                                PITCH_RANGE,
-                                0,
-                            );
-                            numeric_slider_f32(
-                                ui,
-                                &mut self.settings.bandwidth,
-                                &mut self.numeric_inputs.bandwidth,
-                                "bandwidth",
-                                "BW Hz",
-                                BANDWIDTH_RANGE,
-                                0,
-                            );
-                            numeric_slider_f32(
-                                ui,
-                                &mut self.settings.rit,
-                                &mut self.numeric_inputs.rit,
-                                "rit",
-                                "RIT Hz",
-                                RIT_RANGE,
-                                0,
-                            );
-                            numeric_slider_f32(
-                                ui,
-                                &mut self.settings.volume,
-                                &mut self.numeric_inputs.volume,
-                                "volume",
-                                "Volume",
-                                VOLUME_RANGE,
-                                2,
-                            );
-                            numeric_slider_f32(
-                                ui,
-                                &mut self.settings.noise,
-                                &mut self.numeric_inputs.noise,
-                                "noise",
-                                "Noise",
-                                NOISE_RANGE,
-                                2,
-                            );
-                            numeric_slider_f32(
-                                ui,
-                                &mut self.settings.monitor,
-                                &mut self.numeric_inputs.monitor,
-                                "monitor",
-                                "Sidetone",
-                                MONITOR_RANGE,
-                                2,
-                            );
-                            ui.checkbox(
-                                &mut self.settings.qsk,
-                                "QSK · receive between CW marks",
-                            );
-                            ui.separator();
-                            ui.heading("BAND CONDITIONS");
-                            if ui
-                                .button("Realistic band")
-                                .on_hover_text(
-                                    "Enable the original QRM, QRN, QSB, flutter and imperfect operators",
-                                )
-                                .clicked()
-                            {
-                                self.settings.qrm = true;
-                                self.settings.qrn = true;
-                                self.settings.qsb = true;
-                                self.settings.flutter = true;
-                                self.settings.lids = true;
-                            }
-                            ui.horizontal(|ui| {
-                                ui.checkbox(&mut self.settings.qrm, "QRM");
-                                ui.checkbox(&mut self.settings.qrn, "QRN");
-                            });
-                            ui.horizontal(|ui| {
-                                ui.checkbox(&mut self.settings.qsb, "QSB");
-                                ui.checkbox(&mut self.settings.flutter, "Flutter");
-                            });
-                            ui.checkbox(&mut self.settings.lids, "LIDS · imperfect operators");
-                            numeric_slider_usize(
-                                ui,
-                                &mut self.settings.activity,
-                                &mut self.numeric_inputs.activity,
-                                "activity",
-                                "Activity",
-                                ACTIVITY_RANGE,
-                            );
-                            ui.separator();
-                            ui.heading("SESSION");
-                            ui.add_enabled_ui(!self.running, |ui| {
-                                egui::ComboBox::from_label("Mode")
-                                    .selected_text(
-                                        ["Pile-up", "Single calls"][self.settings.mode.min(LAST_MODE)],
-                                    )
-                                    .show_ui(ui, |ui| {
-                                        ui.selectable_value(&mut self.settings.mode, 0, "Pile-up");
-                                        ui.selectable_value(
-                                            &mut self.settings.mode,
-                                            1,
-                                            "Single calls",
-                                        );
-                                    });
-                                numeric_slider_u32(
-                                    ui,
-                                    &mut self.settings.minutes,
-                                    &mut self.numeric_inputs.minutes,
-                                    "minutes",
-                                    "Minutes",
-                                    MINUTES_RANGE,
+                                ui.add_space(sidebar_top_space);
+                                ui.heading("STATION");
+                                ui.label("MY CALL");
+                                ui.add_enabled(
+                                    !self.running,
+                                    egui::TextEdit::singleline(&mut self.settings.call)
+                                        .desired_width(220.),
                                 );
-                            });
-                            let learning_aid_space =
-                                if self.startup_density.is_ultra_compact() {
+                                numeric_slider_f32(
+                                    ui,
+                                    &mut self.settings.wpm,
+                                    &mut self.numeric_inputs.wpm,
+                                    "wpm",
+                                    "WPM",
+                                    WPM_RANGE,
+                                    0,
+                                );
+                                numeric_slider_f32(
+                                    ui,
+                                    &mut self.settings.pitch,
+                                    &mut self.numeric_inputs.pitch,
+                                    "pitch",
+                                    "Pitch Hz",
+                                    PITCH_RANGE,
+                                    0,
+                                );
+                                numeric_slider_f32(
+                                    ui,
+                                    &mut self.settings.bandwidth,
+                                    &mut self.numeric_inputs.bandwidth,
+                                    "bandwidth",
+                                    "BW Hz",
+                                    BANDWIDTH_RANGE,
+                                    0,
+                                );
+                                numeric_slider_f32(
+                                    ui,
+                                    &mut self.settings.rit,
+                                    &mut self.numeric_inputs.rit,
+                                    "rit",
+                                    "RIT Hz",
+                                    RIT_RANGE,
+                                    0,
+                                );
+                                numeric_slider_f32(
+                                    ui,
+                                    &mut self.settings.volume,
+                                    &mut self.numeric_inputs.volume,
+                                    "volume",
+                                    "Volume",
+                                    VOLUME_RANGE,
+                                    2,
+                                );
+                                numeric_slider_f32(
+                                    ui,
+                                    &mut self.settings.noise,
+                                    &mut self.numeric_inputs.noise,
+                                    "noise",
+                                    "Noise",
+                                    NOISE_RANGE,
+                                    2,
+                                );
+                                numeric_slider_f32(
+                                    ui,
+                                    &mut self.settings.monitor,
+                                    &mut self.numeric_inputs.monitor,
+                                    "monitor",
+                                    "Sidetone",
+                                    MONITOR_RANGE,
+                                    2,
+                                );
+                                ui.separator();
+                                ui.heading("SESSION");
+                                ui.add_enabled_ui(!self.running, |ui| {
+                                    egui::ComboBox::from_label("Mode")
+                                        .selected_text(
+                                            ["Pile-up", "Single calls"]
+                                                [self.settings.mode.min(LAST_MODE)],
+                                        )
+                                        .show_ui(ui, |ui| {
+                                            ui.selectable_value(
+                                                &mut self.settings.mode,
+                                                0,
+                                                "Pile-up",
+                                            );
+                                            ui.selectable_value(
+                                                &mut self.settings.mode,
+                                                1,
+                                                "Single calls",
+                                            );
+                                        });
+                                    numeric_slider_u32(
+                                        ui,
+                                        &mut self.settings.minutes,
+                                        &mut self.numeric_inputs.minutes,
+                                        "minutes",
+                                        "Minutes",
+                                        MINUTES_RANGE,
+                                    );
+                                });
+                                let learning_aid_space = if self.startup_density.is_ultra_compact()
+                                {
                                     2.
                                 } else if self.startup_density.is_compact() {
                                     4.
                                 } else {
                                     8.
                                 };
-                            ui.add_space(learning_aid_space);
-                            ui.checkbox(&mut self.hint, "Learning aid · reveal station");
-                        });
+                                ui.add_space(learning_aid_space);
+                                ui.checkbox(&mut self.hint, "Learning aid · reveal station");
+                            });
                     });
                 });
+            });
+        egui::SidePanel::right("contest-settings")
+            .exact_width(SIDEBAR_WIDTH)
+            .resizable(false)
+            .show_separator_line(true)
+            .frame(sidebar_frame)
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("contest-settings-scroll")
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.add_space(sidebar_top_space);
+                        ui.heading("BAND CONDITIONS");
+                        if ui
+                            .button("Realistic band")
+                            .on_hover_text(
+                                "Enable the original QRM, QRN, QSB, flutter and imperfect operators",
+                            )
+                            .clicked()
+                        {
+                            self.settings.qrm = true;
+                            self.settings.qrn = true;
+                            self.settings.qsb = true;
+                            self.settings.flutter = true;
+                            self.settings.lids = true;
+                        }
+                        ui.horizontal(|ui| {
+                            ui.checkbox(&mut self.settings.qrm, "QRM");
+                            ui.checkbox(&mut self.settings.qrn, "QRN");
+                        });
+                        ui.horizontal(|ui| {
+                            ui.checkbox(&mut self.settings.qsb, "QSB");
+                            ui.checkbox(&mut self.settings.flutter, "Flutter");
+                        });
+                        ui.checkbox(&mut self.settings.lids, "LIDS · imperfect operators");
+                        numeric_slider_usize(
+                            ui,
+                            &mut self.settings.activity,
+                            &mut self.numeric_inputs.activity,
+                            "activity",
+                            "Activity",
+                            ACTIVITY_RANGE,
+                        );
+                        ui.separator();
+                        ui.heading("CONTEST");
+                        egui::ComboBox::from_label("Contest")
+                            .selected_text(CONTEST_OPTIONS[self.settings.contest])
+                            .show_ui(ui, |ui| {
+                                for (index, label) in CONTEST_OPTIONS.into_iter().enumerate() {
+                                    ui.selectable_value(&mut self.settings.contest, index, label);
+                                }
+                            });
+                        egui::ComboBox::from_label("Callsign database")
+                            .selected_text(
+                                CALLSIGN_DATABASE_OPTIONS[self.settings.callsign_database],
+                            )
+                            .show_ui(ui, |ui| {
+                                for (index, label) in
+                                    CALLSIGN_DATABASE_OPTIONS.into_iter().enumerate()
+                                {
+                                    ui.selectable_value(
+                                        &mut self.settings.callsign_database,
+                                        index,
+                                        label,
+                                    );
+                                }
+                            });
+                        ui.separator();
+                        ui.heading("OPERATING OPTIONS");
+                        ui.checkbox(&mut self.settings.qsk, "QSK · receive between CW marks");
+                        ui.checkbox(&mut self.settings.send_dx_call_with_tu, "Send DX call with TU");
+                    });
             });
         egui::TopBottomPanel::bottom("status")
             .frame(
@@ -1465,7 +1520,7 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([INITIAL_WINDOW_WIDTH, INITIAL_WINDOW_HEIGHT])
-            .with_min_inner_size([1000., 320.])
+            .with_min_inner_size([MIN_WINDOW_WIDTH, 320.])
             .with_clamp_size_to_monitor_size(true),
         ..Default::default()
     };
@@ -1501,6 +1556,9 @@ mod settings_tests {
             call: "W1AW".into(),
             wpm: 31.0,
             qrm: true,
+            contest: 1,
+            callsign_database: 2,
+            send_dx_call_with_tu: true,
             ..Settings::default()
         };
         write_settings(&yaml_path, &expected).unwrap();
